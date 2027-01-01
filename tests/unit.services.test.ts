@@ -16,6 +16,7 @@ import {
 import { buildHtmlExport, buildMarkdownExport } from '../server/services/export.js';
 import type { DocumentRow, SectionRow } from '../server/models.js';
 import { buildBannedPattern } from '../shared/banned.js';
+import { redactSecrets } from '../server/services/ai/http.js';
 
 describe('SecretBox', () => {
   const box = new SecretBox(Buffer.alloc(32, 7));
@@ -296,5 +297,27 @@ describe('banned pattern builder sanity', () => {
       expect(pattern, term).not.toBeNull();
       expect(pattern?.test(term)).toBe(true);
     }
+  });
+});
+
+describe('provider error redaction', () => {
+  it('removes exact keys and partially masked echoes of them', () => {
+    const key = 'sk-proj-abcdefghijklmnop1234';
+    const exact = redactSecrets(`Rejected ${key} please rotate`, [key]);
+    expect(exact).toBe('Rejected [redacted] please rotate');
+
+    // OpenAI-style masked echo: first characters kept, middle replaced with asterisks.
+    const masked = redactSecrets(
+      'Incorrect API key provided: sk-proj-**************************1234. Check your account.',
+      [key],
+    );
+    expect(masked).not.toContain('sk-proj-');
+    expect(masked).toContain('[redacted]');
+    expect(masked).toContain('Check your account.');
+
+    // Unrelated text is untouched.
+    expect(redactSecrets('Rate limit reached for model gpt-4o', [key])).toBe('Rate limit reached for model gpt-4o');
+    // Very short values are only redacted on an exact match (prefix regex needs 8+ chars).
+    expect(redactSecrets('short key sk-1 here', ['sk-1'])).toBe('short key [redacted] here');
   });
 });
