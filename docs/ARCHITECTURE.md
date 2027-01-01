@@ -194,3 +194,42 @@ binding; production generation always calls the user-configured provider over th
 - The automated suite proves the provider integration over real HTTP against a protocol-compatible
   stub; no vendor-hosted model was called during verification because no production API key was
   available (see `VERIFICATION.md`).
+
+
+## 9. Cloudflare Workers deployment (`worker/`, `wrangler.jsonc`)
+
+The same API and SPA can be hosted as a single permanent Cloudflare Worker at
+`https://rankmetop-writer.s-dineshrmt.workers.dev` without changing any route or service logic:
+
+- **`worker/entry.ts`** — Worker entry. `/api/*` is forwarded to one Durable Object instance
+  (`WRITER_DO.idFromName('global')`); everything else is served by the Assets binding
+  (`dist/client`, SPA fallback via `not_found_handling: "single-page-application"`). Security
+  headers for static assets come from `public/_headers` (CSP, nosniff, frame deny, immutable
+  hashed assets).
+- **`worker/db-do.ts`** — `WriterDO` owns the database. `DoDatabase` wraps `ctx.storage.sql` in
+  a `DatabaseSync`-compatible `prepare().get/all/run` + `exec` facade; schema migrations reuse the
+  exact `MIGRATIONS` array from `server/db.ts`, tracked in a `_writer_meta` table because
+  workerd's SQL storage does not allow `PRAGMA user_version`. The shared `transaction()` helper
+  switches to `storage.transactionSync()` when present (workerd rejects manual `BEGIN`/`COMMIT`).
+  `server/db.ts` therefore no longer loads `node:sqlite` at module import time.
+- **`worker/express-lite.ts`** — a compact Fetch-based router implementing the Express subset the
+  routes use (`Router`, `use`, route methods, `:params`, `req.body/params/query/cookies/ip/get`,
+  `res.status/json/send/setHeader/cookie/clearCookie`, error handlers with arity 4). The Worker
+  bundle aliases `express` to this shim at build time; the Node build keeps real Express 5.
+- **`worker/api.ts`** — mounts the identical middleware and routers in the same order as
+  `server/app.ts` (`csrfGuard`, `/health`, auth router, `requireAuth`, projects/knowledge/rules/
+  ai/documents/outline/export, 404 and error handlers). Cookies are always `Secure` because
+  workers.dev is HTTPS-only.
+- **Secrets:** provider keys are encrypted with the same `SecretBox`. If
+  `WRITER_ENCRYPTION_KEY` is bound, it is used; otherwise a random 32-byte key is generated once
+  and stored in the Durable Object's `_writer_meta` table, so encrypted provider keys survive
+  restarts and redeployments.
+- **Build:** `scripts/build-worker.mjs` bundles `worker/entry.ts` with esbuild
+  (`platform: 'neutral'`, Node builtins external via `nodejs_compat`, CJS `require` shim via
+  `createRequire`). `npm run build` produces both `dist/server/index.js` and
+  `dist/worker/entry.js`; `npm run deploy:cf` builds and runs `wrangler deploy`.
+- **Why Durable Object SQLite instead of D1:** the provided Cloudflare token has Workers,
+  Durable Objects and Assets access but not D1 (`401 Authentication error` on the D1 API). DO
+  SQLite keeps the synchronous `DatabaseSync` programming model and the single-writer semantics
+  of the local SQLite design. The D1 API could be used instead by adding a remote binding, but
+  it would require async route code.
