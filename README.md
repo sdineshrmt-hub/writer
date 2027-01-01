@@ -36,6 +36,30 @@ npm start                   # serves SPA + API on http://127.0.0.1:8787
 
 Data lives in `data/writer.db` (SQLite). `data/`, `.env` and build output are git-ignored.
 
+## Deploy on Cloudflare Workers (single hosted deployment)
+
+The app also ships as a Cloudflare Worker with the same API and SPA:
+
+- **Live:** https://rankmetop-writer.s-dineshrmt.workers.dev
+- Static SPA assets are served by Cloudflare Assets with an SPA fallback; `/api/*` is handled by
+  a **Durable Object** (`WriterDO`) whose SQLite storage replaces `data/writer.db`. The Durable
+  Object runs the unchanged route/service code from `server/` through a small Fetch-based router
+  shim (`worker/express-lite.ts`) and a `DatabaseSync`-compatible adapter (`worker/db-do.ts`).
+- Provider keys are still encrypted with AES-256-GCM. If `WRITER_ENCRYPTION_KEY` is not bound as
+  a secret, a random 32-byte key is generated once and stored inside the Durable Object.
+- `public/_headers` sets security headers (CSP, nosniff, frame deny) on the static assets.
+
+```bash
+npx wrangler login                          # or export CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID
+npx wrangler secret put WRITER_ENCRYPTION_KEY   # optional: pin the encryption key
+npm run build                               # client + Node server + Worker bundle (dist/worker/entry.js)
+npx wrangler deploy                         # or: npm run deploy:cf (build + deploy)
+```
+
+Wrangler configuration lives in `wrangler.jsonc`; the Worker bundle is built by
+`scripts/build-worker.mjs` (esbuild, aliasing `express` to the Fetch router shim and keeping Node
+builtins external via the `nodejs_compat` flag).
+
 ## Using the app
 
 1. **Account** — register with name, email and password. Sessions are server-side, stored in an
@@ -94,8 +118,10 @@ See `.env.example`. All are optional for local use.
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | API via `tsx watch` on :8787 + Vite dev server on :5173 (proxies `/api`) |
-| `npm run build` | Typecheck → Vite client build → tsup server bundle (`dist/`) |
+| `npm run build` | Typecheck → Vite client build → tsup Node server bundle → esbuild Worker bundle (`dist/`) |
 | `npm start` | Production server serving SPA + API from one port |
+| `npm run build:worker` | Bundle only the Cloudflare Worker entry (`dist/worker/entry.js`) |
+| `npm run deploy:cf` | `npm run build` then `wrangler deploy` to Cloudflare |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | Vitest unit + API integration tests (temp DB + local stub AI server) |
 | `npm run test:e2e` | Playwright workflow against the production build, installed Chrome and the test-only stub AI server |
@@ -108,7 +134,7 @@ and are git-ignored.
 
 ## Testing and verification
 
-- **Unit + API (75 tests):** banned-word matcher, word count, JSON extraction, HTML
+- **Unit + API (76 tests):** banned-word matcher, word count, JSON extraction, HTML
   normalization/sanitization, export builders; auth, CSRF, sessions, project/knowledge/rules/
   banned-words CRUD, provider encryption/masking/adapters, brief/outline/section generation,
   corrective retry, rewrite, autosave, export, honest failure paths, cross-user isolation.
@@ -130,7 +156,10 @@ server/        Express 5 API, SQLite migrations, auth/CSRF, encryption, AI adapt
 src/           React 19 + React Router 7 SPA (pages, components, contexts, styles.css)
 tests/         Vitest unit + API suites, test-only stub AI server, Playwright E2E
 docs/          MASTER_PRODUCT_SPEC.md, ARCHITECTURE.md, VERIFICATION.md
-scripts/       seed-demo.ts (optional local account helper)
+scripts/       seed-demo.ts (optional local account helper), build-worker.mjs (Worker bundle)
+worker/        Cloudflare Worker entry, Durable Object SQLite adapter, Fetch router shim
+wrangler.jsonc Cloudflare Workers deployment config (Assets + Durable Object)
+public/        Static files copied into the client build (`_headers` security policy)
 ```
 
 Further detail: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) and
