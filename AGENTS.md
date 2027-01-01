@@ -89,6 +89,11 @@ src/
 tests/             Vitest unit + API suites, test AI stub server, Playwright E2E
                    (helpers/stub-ai-server.ts, helpers/test-app.ts, e2e/workflow.mjs,
                    e2e/stub-server.ts; artifacts are git-ignored)
+worker/            Cloudflare Workers deployment: entry.ts, api.ts, db-do.ts (Durable Object
+                   SQLite adapter), express-lite.ts (Fetch router shim), types.ts
+scripts/build-worker.mjs  esbuild bundle of the Worker (dist/worker/entry.js)
+wrangler.jsonc     Cloudflare Workers config (Assets + WriterDO Durable Object)
+public/_headers    Static asset security headers (CSP etc.)
 docs/              MASTER_PRODUCT_SPEC.md, ARCHITECTURE.md, VERIFICATION.md
 scripts/           seed-demo.ts (optional local demo account + empty project; no fake content)
 ```
@@ -139,6 +144,11 @@ scripts/           seed-demo.ts (optional local demo account + empty project; no
   retry is allowed; remaining issues are returned to the client.
 - Prompt builders live only in `server/services/prompts.ts`; tests assert prompts contain
   the knowledge, rules, banned words and section spec.
+- Route/service code must stay compatible with both runtimes: use the `Db` helpers from
+  `server/db.ts` (no direct `node:sqlite` imports in routes), Express `Router` only from
+  `express`, and no Node-only APIs missing under the Workers `nodejs_compat` flag (e.g. avoid
+  sync filesystem use at request time). Provider error redaction must remove both exact keys and
+  partially masked echoes (see `redactSecrets`).
 
 ### Frontend conventions
 
@@ -163,7 +173,9 @@ Node is not on the default PATH on the original machine; it was installed to
 
 ```bash
 npm run dev          # API (tsx watch, :8787) + Vite (:5173, proxies /api) concurrently
-npm run build        # typecheck → vite build (dist/client) → tsup server (dist/server)
+npm run build        # typecheck → vite client → tsup server (dist/server) → Worker bundle (dist/worker)
+npm run build:worker # Worker bundle only
+npm run deploy:cf    # build then `wrangler deploy` (Cloudflare Workers + Durable Object SQLite)
 npm start            # production: NODE_ENV=production node dist/server/index.js (:8787)
 npm run typecheck    # tsc --noEmit
 npm test             # vitest run (unit + API integration, uses temp DB and stub AI server)
