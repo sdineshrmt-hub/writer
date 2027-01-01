@@ -1,17 +1,19 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-// Loaded through getBuiltinModule so the production bundler keeps the `node:` protocol intact
-// (tsup's external handling rewrites `node:sqlite` to the non-existent bare specifier `sqlite`).
-const sqlite = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
-const DatabaseSync = sqlite.DatabaseSync;
 
-export type Db = InstanceType<typeof DatabaseSync>;
+/**
+ * Database handle used by the server. In Node this is a `node:sqlite` DatabaseSync; on
+ * Cloudflare Workers it is the Durable Object SQL adapter in `worker/db-do.ts`, which exposes
+ * the same synchronous prepare()/exec() surface. Keep this a type-only reference so importing
+ * helpers/migrations into the Worker bundle never loads `node:sqlite` at runtime.
+ */
+export type Db = import('node:sqlite').DatabaseSync;
 
 /**
  * Append-only migrations. Each entry upgrades the schema by one version
  * (tracked through PRAGMA user_version). Never edit a shipped migration.
  */
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   // v1 — initial MVP schema
   `
   CREATE TABLE users (
@@ -155,7 +157,10 @@ export function openDatabase(dbPath: string): Db {
   if (dbPath !== ':memory:') {
     mkdirSync(dirname(dbPath), { recursive: true });
   }
-  const db = new DatabaseSync(dbPath);
+  // Loaded through getBuiltinModule so the production bundler keeps the `node:` protocol intact
+  // (tsup's external handling rewrites `node:sqlite` to the non-existent bare specifier `sqlite`).
+  const sqlite = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const db = new sqlite.DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
   if (dbPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
@@ -191,8 +196,17 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
-/** Run a function inside a transaction, rolling back on any thrown error. */
+/**
+ * Run a function inside a transaction, rolling back on any thrown error.
+ * Node's SQLite driver uses explicit BEGIN/COMMIT; the Workers Durable Object adapter exposes
+ * `transactionSync(fn)` instead (workerd's SQL storage rejects manual transaction statements).
+ */
 export function transaction<T>(db: Db, fn: () => T): T {
+  const doTransaction = (db as unknown as { transactionSync?: <R>(callback: () => R) => R })
+    .transactionSync;
+  if (typeof doTransaction === 'function') {
+    return doTransaction.call(db, fn) as T;
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
