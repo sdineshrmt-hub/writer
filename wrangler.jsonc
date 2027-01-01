@@ -1,0 +1,32 @@
+{
+  "name": "rankmetop-writer",
+  "main": "dist/worker/entry.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "no_bundle": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WRITER_DO",
+        "class_name": "WriterDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WriterDO"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
