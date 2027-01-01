@@ -64,6 +64,12 @@ export function redactSecrets(message: string, secrets: (string | null | undefin
   let result = message;
   for (const secret of secrets) {
     if (secret && secret.length >= 4) result = result.split(secret).join('[redacted]');
+    // Some providers echo a partially masked key (e.g. "sk-proj-…****…1234"). Redact any
+    // token that starts with the key's first 8 characters so the prefix never leaks either.
+    if (secret && secret.length >= 8) {
+      const prefix = secret.slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      result = result.replace(new RegExp(`${prefix}[^\\s"',;)\\]]*`, 'g'), '[redacted]');
+    }
   }
   return result;
 }
