@@ -8,3 +8,5 @@ data/
 coverage/
 test-results/
 tests/e2e/.artifacts/
+.wrangler/
+.dev.vars
